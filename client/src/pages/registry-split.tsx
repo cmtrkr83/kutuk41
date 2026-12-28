@@ -178,14 +178,29 @@ export default function RegistrySplit() {
     });
   };
 
-  const buildDistrictHtmlTable = (districtName: string, schoolData: Array<{ sira: number; name: string; code: string; classes: number; students: number }>) => {
-    const totalStudents = schoolData.reduce((sum, s) => sum + s.students, 0);
-    const totalClasses = schoolData.reduce((sum, s) => sum + s.classes, 0);
+  type DistrictSchoolRow = { sira: number; name: string; code: string; classes: number; students: number };
+  type DistrictTotals = { schools: number; classes: number; students: number };
+
+  const PDF_PAGE_WIDTH_PX = 720;
+  const PDF_PAGE_MARGIN_MM = 12;
+  const PDF_PAGE_WIDTH_MM = 210;
+  const PDF_PAGE_HEIGHT_MM = 297;
+  const PDF_CONTENT_WIDTH_MM = PDF_PAGE_WIDTH_MM - PDF_PAGE_MARGIN_MM * 2;
+  const PDF_CONTENT_HEIGHT_PX = ((PDF_PAGE_HEIGHT_MM - PDF_PAGE_MARGIN_MM * 2) / PDF_CONTENT_WIDTH_MM) * PDF_PAGE_WIDTH_PX;
+
+  const buildDistrictHtmlTable = (
+    districtName: string,
+    schoolData: DistrictSchoolRow[],
+    totals?: DistrictTotals,
+  ) => {
+    const totalStudents = totals?.students ?? schoolData.reduce((sum, s) => sum + s.students, 0);
+    const totalClasses = totals?.classes ?? schoolData.reduce((sum, s) => sum + s.classes, 0);
+    const totalSchools = totals?.schools ?? schoolData.length;
     return `
-      <div style="box-sizing: border-box; width: 100%; min-height: 1040px; font-family: Arial, sans-serif; font-size: 9px; padding: 48px 36px 40px; background: white; color: #111;">
+      <div style="box-sizing: border-box; display: flow-root; width: 100%; font-family: Arial, sans-serif; font-size: 9px; padding: 0; background: white; color: #111;">
         <h2 style="text-align: center; margin: 0 0 6px; font-size: 15px; font-weight: 700;">${districtName} İlçesi - Kütük Listesi</h2>
         <p style="text-align: center; font-size: 9px; margin: 0 0 14px; color: #555;">
-          Toplam Okul: ${schoolData.length} | Toplam Şube: ${totalClasses} | Toplam Öğrenci: ${totalStudents}
+          Toplam Okul: ${totalSchools} | Toplam Şube: ${totalClasses} | Toplam Öğrenci: ${totalStudents}
         </p>
         <table style="width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 9px; line-height: 1.25;">
           <thead>
@@ -200,8 +215,8 @@ export default function RegistrySplit() {
           <tbody>
             ${schoolData
               .map(
-                (school, idx) => `
-              <tr style="border: 1px solid #aaa; ${idx % 2 === 0 ? 'background-color: #fafafa;' : ''}">
+                (school) => `
+              <tr style="border: 1px solid #aaa; ${(school.sira - 1) % 2 === 0 ? 'background-color: #fafafa;' : ''}">
                 <td style="border: 1px solid #aaa; padding: 5px 4px; text-align:center; vertical-align: middle;">${school.sira}</td>
                 <td style="border: 1px solid #aaa; padding: 5px 4px; text-align:center; vertical-align: middle; overflow-wrap:anywhere;">${school.code}</td>
                 <td style="border: 1px solid #aaa; padding: 5px; text-align:left; vertical-align: middle; overflow-wrap:anywhere; word-break:break-word;">${school.name}</td>
@@ -213,7 +228,7 @@ export default function RegistrySplit() {
               .join('')}
           </tbody>
         </table>
-        <p style="margin-top: 14px; font-size: 8px; color: #666; text-align: right;">
+        <p style="margin: 14px 0 0; font-size: 8px; color: #666; text-align: right;">
           ${new Date().toLocaleDateString('tr-TR')}
         </p>
       </div>
@@ -242,11 +257,13 @@ export default function RegistrySplit() {
         <meta charset="utf-8" />
         <title>${districtName} - Kütük Listesi</title>
         <style>
-          @page { size: A4 portrait; margin: 18mm; }
+          @page { size: A4 portrait; margin: 12mm; }
           * { box-sizing: border-box; }
           html, body { margin: 0; padding: 0; background: #fff; color: #111; font-family: Arial, sans-serif; }
           body { max-width: 100%; }
           table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+          thead { display: table-header-group; }
+          tr { break-inside: avoid; page-break-inside: avoid; }
           th, td { overflow-wrap: anywhere; word-break: break-word; }
         </style>
       </head>
@@ -263,39 +280,78 @@ export default function RegistrySplit() {
     }
   };
 
+  const paginateDistrictRows = (districtName: string, schoolData: DistrictSchoolRow[], totals: DistrictTotals) => {
+    const probe = createReportContainer(buildDistrictHtmlTable(districtName, schoolData, totals), PDF_PAGE_WIDTH_PX);
+    let rowHeights: number[] = [];
+    let baseHeight = 0;
+    try {
+      const root = probe.firstElementChild as HTMLElement | null;
+      const tbody = root?.querySelector("tbody");
+      if (!root || !tbody) {
+        return [schoolData];
+      }
+      const rows = Array.from(tbody.rows);
+      rowHeights = rows.map((row) => row.getBoundingClientRect().height);
+      baseHeight = root.getBoundingClientRect().height - rowHeights.reduce((sum, height) => sum + height, 0);
+    } finally {
+      probe.remove();
+    }
+
+    const maxHeight = PDF_CONTENT_HEIGHT_PX - 8;
+    const pages: DistrictSchoolRow[][] = [];
+    let currentPage: DistrictSchoolRow[] = [];
+    let usedHeight = baseHeight;
+
+    schoolData.forEach((school, index) => {
+      const rowHeight = rowHeights[index] ?? 0;
+      if (currentPage.length > 0 && usedHeight + rowHeight > maxHeight) {
+        pages.push(currentPage);
+        currentPage = [];
+        usedHeight = baseHeight;
+      }
+      currentPage.push(school);
+      usedHeight += rowHeight;
+    });
+
+    if (currentPage.length > 0) {
+      pages.push(currentPage);
+    }
+    return pages;
+  };
+
   const generateDistrictPdf = async (districtId: string, districtName: string): Promise<Blob> => {
     const schoolData = getDistrictSchoolData(districtId);
     if (schoolData.length === 0) {
       throw new Error("Yazdırılacak okul verisi bulunamadı.");
     }
 
-    const tempDiv = createReportContainer(buildDistrictHtmlTable(districtName, schoolData), 680);
+    const totals: DistrictTotals = {
+      schools: schoolData.length,
+      classes: schoolData.reduce((sum, s) => sum + s.classes, 0),
+      students: schoolData.reduce((sum, s) => sum + s.students, 0),
+    };
+    const pages = paginateDistrictRows(districtName, schoolData, totals);
+    const pdf = new jsPDF("p", "mm", "a4");
+    const pageWidth = pdf.internal.pageSize.getWidth();
+    const margin = PDF_PAGE_MARGIN_MM;
+    const imgWidth = pageWidth - margin * 2;
 
-    try {
-      const canvas = await html2canvas(tempDiv, REPORT_CANVAS_OPTIONS);
-      const pdf = new jsPDF("p", "mm", "a4");
-      const imgData = canvas.toDataURL("image/png");
-      const pageWidth = pdf.internal.pageSize.getWidth();
-      const pageHeight = pdf.internal.pageSize.getHeight();
-      const margin = 14;
-      const imgWidth = pageWidth - margin * 2;
-      const imgHeight = (canvas.height * imgWidth) / canvas.width;
-      let heightLeft = imgHeight;
-      let position = margin;
-
-      pdf.addImage(imgData, "PNG", margin, position, imgWidth, imgHeight);
-      heightLeft -= pageHeight - margin * 2;
-      while (heightLeft > 0) {
-        position = heightLeft - imgHeight + margin;
-        pdf.addPage();
-        pdf.addImage(imgData, "PNG", margin, position, imgWidth, imgHeight);
-        heightLeft -= pageHeight - margin * 2;
+    for (let pageIndex = 0; pageIndex < pages.length; pageIndex++) {
+      const tempDiv = createReportContainer(buildDistrictHtmlTable(districtName, pages[pageIndex], totals), PDF_PAGE_WIDTH_PX);
+      try {
+        const canvas = await html2canvas(tempDiv, REPORT_CANVAS_OPTIONS);
+        const imgData = canvas.toDataURL("image/png");
+        const imgHeight = (canvas.height * imgWidth) / canvas.width;
+        if (pageIndex > 0) {
+          pdf.addPage();
+        }
+        pdf.addImage(imgData, "PNG", margin, margin, imgWidth, imgHeight);
+      } finally {
+        tempDiv.remove();
       }
-
-      return pdf.output("blob");
-    } finally {
-      tempDiv.remove();
     }
+
+    return pdf.output("blob");
   };
 
   const handleDownload = async (districtId: string, districtName: string) => {
