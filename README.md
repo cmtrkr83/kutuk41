@@ -24,12 +24,67 @@ Web System Core is a Turkish-language administration suite for school and distri
 
 It is a single deployable app: React/Vite client, Express/TypeScript API, SQLite with Drizzle ORM, and an optional Python/OpenCV processor for optical reading.
 
-## 📸 Architecture
+## 📸 Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/dashboard.png" width="900" alt="Web System Core dashboard with exam statistics, district distribution chart and quick actions">
+  <br>
+  <sub>Dashboard — exam summary, district distribution and quick actions.</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/exam-selection.png" alt="Exam selection screen">
+      <br><sub>Exam selection and import history</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/registry-split.png" alt="District registry overview">
+      <br><sub>District registry overview</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/labels.png" alt="School labels preview">
+      <br><sub>School labels</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/branch-labels.png" alt="Branch labels preview">
+      <br><sub>Branch labels</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/reports.png" alt="Delivery minutes screen">
+      <br><sub>Delivery minutes</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/evaluation.png" alt="Evaluation screen">
+      <br><sub>Evaluation</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/optic-creation.png" alt="Optical form creation screen">
+      <br><sub>Optical form creation</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/optic-reading.png" alt="Optical reading screen">
+      <br><sub>Optical reading</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/screenshots/optic-coding.png" width="900" alt="Optical coding screen with draggable Excel columns and form preview">
+  <br>
+  <sub>Optical coding — drag Excel columns onto the form preview.</sub>
+</p>
+
+## 🏗️ Architecture
 
 <p align="center">
   <img src="docs/screenshots/architecture.png" width="900" alt="Web System Core architecture: React client, Express API, SQLite and Python/OpenCV vision processor">
-  <br>
-  <sub>Representative architecture diagram — not a UI screenshot.</sub>
 </p>
 
 ## ✨ Modules
