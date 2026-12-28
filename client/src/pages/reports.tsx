@@ -7,6 +7,7 @@ import { Label } from "@/components/base/input/label";
 import { ClipboardCheck, FileCheck, FileSignature, MapPin, FileDown } from "lucide-react";
 import jsPDF from "jspdf";
 import html2canvas from "html2canvas";
+import JSZip from "jszip";
 import { createReportContainer, REPORT_CANVAS_OPTIONS } from "@/lib/pdf/report-canvas";
 import { useRegistry } from "@/context/RegistryContext";
 import { toast } from "@/components/base/toast/toast";
@@ -37,7 +38,7 @@ export default function Reports() {
   const [selectedDistrictForSchool, setSelectedDistrictForSchool] = useState<string>("all");
   const [isBlankTemplate, setIsBlankTemplate] = useState(false);
 
-  const saveHtmlPagesAsPdf = async (htmlPages: string[], fileName: string): Promise<boolean> => {
+  const createHtmlPagesPdfBlob = async (htmlPages: string[]): Promise<Blob | null> => {
     try {
       const pdf = new jsPDF("l", "mm", "a4");
 
@@ -59,13 +60,28 @@ export default function Reports() {
         }
       }
 
-      pdf.save(fileName);
-      return true;
+      return pdf.output("blob");
     } catch (error) {
       console.error("PDF oluşturma hatası:", error);
       toast.error("Hata", { description: "PDF oluşturulamadı." });
-      return false;
+      return null;
     }
+  };
+
+  const downloadBlob = (blob: Blob, fileName: string) => {
+    const downloadUrl = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = downloadUrl;
+    anchor.download = fileName;
+    anchor.click();
+    URL.revokeObjectURL(downloadUrl);
+  };
+
+  const saveHtmlPagesAsPdf = async (htmlPages: string[], fileName: string): Promise<boolean> => {
+    const blob = await createHtmlPagesPdfBlob(htmlPages);
+    if (!blob) return false;
+    downloadBlob(blob, fileName);
+    return true;
   };
 
   const saveHtmlAsPdf = (html: string, fileName: string) => saveHtmlPagesAsPdf([html], fileName);
@@ -159,47 +175,18 @@ export default function Reports() {
   };
 
   // Okul tutanağı oluştur
-  const handleCreateSchoolReport = async () => {
-    // Boş şablon ise veri kontrolü yapma
-    if (!isBlankTemplate && (!isLoaded || schools.length === 0)) {
-      toast.error("Veri yok", { description: "Lütfen önce veri yükleyin veya boş şablon seçeneğini işaretleyin." });
-      return;
-    }
-
-    // Tablo verileri
-    const tableData = isBlankTemplate 
-      ? Array.from({ length: 20 }, (_, index) => [
-          "",
-          "",
-          "",
-          "",
-          ""
-        ])
-      : (() => {
-          // Filtreleme
-          let filteredSchools = schools;
-          if (selectedDistrictForSchool !== "all") {
-            filteredSchools = schools.filter(s => s.districtId === selectedDistrictForSchool);
-          }
-          
-          return filteredSchools.map((school) => {
-            return [
-              school.name,
-              "",
-              "",
-              "",
-              ""
-            ];
-          });
-        })();
+  const buildSchoolTutanakPages = (
+    schoolList: Array<{ name: string }>,
+    districtLabel: string,
+    blank = false,
+  ) => {
+    const tableData = blank
+      ? Array.from({ length: 20 }, () => ["", "", "", "", ""])
+      : schoolList.map((school) => [school.name, "", "", "", ""]);
     const rowChunks = chunkRows(tableData, 10);
     const totalPages = rowChunks.length;
-    const htmlPages = rowChunks.map((rows, index) => {
-      const districtLabel =
-        !isBlankTemplate && selectedDistrictForSchool !== "all"
-          ? (districts.find((d) => d.id === selectedDistrictForSchool)?.name ?? "")
-          : "";
-      return buildReportHtml(
+    return rowChunks.map((rows, index) =>
+      buildReportHtml(
         "İlçe / Okul Adı",
         rows,
         true,
@@ -208,16 +195,70 @@ export default function Reports() {
         selectedExam?.name,
         selectedExam ? formatDate(selectedExam.date) : undefined,
         districtLabel,
-      );
-    });
-    // PDF'i kaydet
+      ),
+    );
+  };
+
+  const handleCreateSchoolReport = async () => {
+    // Boş şablon ise veri kontrolü yapma
+    if (!isBlankTemplate && (!isLoaded || schools.length === 0)) {
+      toast.error("Veri yok", { description: "Lütfen önce veri yükleyin veya boş şablon seçeneğini işaretleyin." });
+      return;
+    }
+
     const today = new Date().toLocaleDateString("tr-TR", { day: "2-digit", month: "2-digit", year: "numeric" });
-    const districtName = !isBlankTemplate && selectedDistrictForSchool !== "all" 
-      ? sanitizeFileName(districts.find(d => d.id === selectedDistrictForSchool)?.name || "Ilce")
-      : isBlankTemplate ? "Bos_Sablon" : "Tum_Ilceler";
-    
-    const filename = `Okul_Teslim_Tutanagi_${districtName.replace(/\s+/g, "_")}_${today.replace(/\./g, "-")}.pdf`;
-    const saved = await saveHtmlPagesAsPdf(htmlPages, filename);
+    const dateSuffix = today.replace(/\./g, "-");
+
+    if (isBlankTemplate) {
+      const htmlPages = buildSchoolTutanakPages([], "", true);
+      const saved = await saveHtmlPagesAsPdf(htmlPages, `Okul_Teslim_Tutanagi_Bos_Sablon_${dateSuffix}.pdf`);
+      if (!saved) return;
+      setGenerated(true);
+      toast.success("Başarılı", { description: "Okul teslim tutanağı PDF olarak kaydedildi." });
+      return;
+    }
+
+    if (selectedDistrictForSchool === "all") {
+      const districtsWithSchools = districts
+        .map((district) => ({
+          district,
+          districtSchools: schools.filter((school) => school.districtId === district.id),
+        }))
+        .filter((item) => item.districtSchools.length > 0);
+
+      if (districtsWithSchools.length === 0) {
+        toast.error("Veri yok", { description: "Okul bulunan ilçe bulunamadı." });
+        return;
+      }
+
+      try {
+        const zip = new JSZip();
+
+        for (const { district, districtSchools } of districtsWithSchools) {
+          const htmlPages = buildSchoolTutanakPages(districtSchools, district.name);
+          const pdfBlob = await createHtmlPagesPdfBlob(htmlPages);
+          if (!pdfBlob) return;
+
+          const districtFileName = sanitizeFileName(district.name).replace(/\s+/g, "_");
+          zip.file(`Okul_Teslim_Tutanagi_${districtFileName}_${dateSuffix}.pdf`, pdfBlob);
+        }
+
+        const zipBlob = await zip.generateAsync({ type: "blob", compression: "DEFLATE", compressionOptions: { level: 6 } });
+        downloadBlob(zipBlob, `Okul_Teslim_Tutanaklari_Tum_Ilceler_${dateSuffix}.zip`);
+        setGenerated(true);
+        toast.success("Başarılı", { description: `${districtsWithSchools.length} ilçe için okul teslim tutanakları ZIP olarak kaydedildi.` });
+      } catch (error) {
+        console.error("Okul tutanakları ZIP oluşturma hatası:", error);
+        toast.error("Hata", { description: "Okul teslim tutanakları ZIP olarak oluşturulamadı." });
+      }
+      return;
+    }
+
+    const selectedDistrict = districts.find((d) => d.id === selectedDistrictForSchool);
+    const filteredSchools = schools.filter((school) => school.districtId === selectedDistrictForSchool);
+    const htmlPages = buildSchoolTutanakPages(filteredSchools, selectedDistrict?.name ?? "");
+    const districtName = sanitizeFileName(selectedDistrict?.name || "Ilce").replace(/\s+/g, "_");
+    const saved = await saveHtmlPagesAsPdf(htmlPages, `Okul_Teslim_Tutanagi_${districtName}_${dateSuffix}.pdf`);
     if (!saved) return;
     setGenerated(true);
     toast.success("Başarılı", { description: "Okul teslim tutanağı PDF olarak kaydedildi." });
