@@ -81,11 +81,7 @@ It is a single deployable app: React/Vite client, Express/TypeScript API, SQLite
   <sub>Optical coding — drag Excel columns onto the form preview.</sub>
 </p>
 
-## 🏗️ Architecture
 
-<p align="center">
-  <img src="docs/screenshots/architecture.png" width="900" alt="Web System Core architecture: React client, Express API, SQLite and Python/OpenCV vision processor">
-</p>
 
 ## ✨ Modules
 
