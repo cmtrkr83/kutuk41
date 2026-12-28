@@ -8,6 +8,7 @@ import { Slider } from "@/components/base/slider/slider";
 import { Select, SelectItem } from "@/components/base/select/select";
 import { toast } from "@/components/base/toast/toast";
 import { apiRequest } from "@/lib/queryClient";
+import { runWithBusy } from "@/lib/busy";
 import {
   buildOpticFormHtml,
   buildOpticFormManifest,
@@ -277,57 +278,61 @@ export default function OpticCreate() {
 
   const saveForm = async () => {
     if (!form) return;
-    setSaving(true);
-    try {
-      const payload = {
-        id: form.id,
-        name: form.name,
-        paperSize: form.paperSize,
-        title: form.title,
-        showStudentInfo: form.showStudentInfo,
-        fields: form.fields,
-        grids: form.grids,
-        manifest: buildOpticFormManifest(form),
-        createdAt: form.createdAt,
-        version: form.version ?? 1,
-      };
-      await apiRequest("POST", "/api/optics/form-designs", payload);
-      toast.success("Form kaydedildi", { description: `"${form.name}" kaydedildi.` });
-      await loadForms();
-    } catch {
-      toast.error("Kayıt hatası", { description: "Form kaydedilemedi." });
-    } finally {
-      setSaving(false);
-    }
+    await runWithBusy("Form kaydediliyor...", async () => {
+      setSaving(true);
+      try {
+        const payload = {
+          id: form.id,
+          name: form.name,
+          paperSize: form.paperSize,
+          title: form.title,
+          showStudentInfo: form.showStudentInfo,
+          fields: form.fields,
+          grids: form.grids,
+          manifest: buildOpticFormManifest(form),
+          createdAt: form.createdAt,
+          version: form.version ?? 1,
+        };
+        await apiRequest("POST", "/api/optics/form-designs", payload);
+        toast.success("Form kaydedildi", { description: `"${form.name}" kaydedildi.` });
+        await loadForms();
+      } catch {
+        toast.error("Kayıt hatası", { description: "Form kaydedilemedi." });
+      } finally {
+        setSaving(false);
+      }
+    });
   };
 
   const exportPdf = async () => {
     if (!form) return;
-    try {
-      // PDF export'ta html2canvas'ın CSS mm birimini yorumlamasını engellemek için
-      // tüm mm değerlerini 300 DPI'de px'e dönüştürüp scale:1 ile render ederiz.
-      // Bu sayfam doğrudan yazdırma ile birebir aynı konumlandırma elde edilir.
-      const pdfHtml = mmCssToPx(previewHtml, PDF_RENDER_DPI);
-      const blob = await createPdfFromPages({
-        pages: [pdfHtml],
-        widthPx: Math.round(paper.widthMm * (PDF_RENDER_DPI / 25.4)),
-        heightPx: Math.round(paper.heightMm * (PDF_RENDER_DPI / 25.4)),
-        widthMm: paper.widthMm,
-        heightMm: paper.heightMm,
-        paperSize: form.paperSize,
-        renderDpi: PDF_RENDER_DPI,
-        canvasScale: 1,
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${form.name.replace(/[^\w\s-]/g, "").trim() || "optic-form"}.pdf`;
-      a.click();
-      URL.revokeObjectURL(url);
-      toast.success("PDF Oluşturuldu", { description: "Optik form PDF olarak indirildi." });
-    } catch {
-      toast.error("PDF hatası", { description: "PDF oluşturulamadı." });
-    }
+    await runWithBusy("Optik form PDF'i hazırlanıyor...", async () => {
+      try {
+        // PDF export'ta html2canvas'ın CSS mm birimini yorumlamasını engellemek için
+        // tüm mm değerlerini 300 DPI'de px'e dönüştürüp scale:1 ile render ederiz.
+        // Bu sayfam doğrudan yazdırma ile birebir aynı konumlandırma elde edilir.
+        const pdfHtml = mmCssToPx(previewHtml, PDF_RENDER_DPI);
+        const blob = await createPdfFromPages({
+          pages: [pdfHtml],
+          widthPx: Math.round(paper.widthMm * (PDF_RENDER_DPI / 25.4)),
+          heightPx: Math.round(paper.heightMm * (PDF_RENDER_DPI / 25.4)),
+          widthMm: paper.widthMm,
+          heightMm: paper.heightMm,
+          paperSize: form.paperSize,
+          renderDpi: PDF_RENDER_DPI,
+          canvasScale: 1,
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${form.name.replace(/[^\w\s-]/g, "").trim() || "optic-form"}.pdf`;
+        a.click();
+        URL.revokeObjectURL(url);
+        toast.success("PDF Oluşturuldu", { description: "Optik form PDF olarak indirildi." });
+      } catch {
+        toast.error("PDF hatası", { description: "PDF oluşturulamadı." });
+      }
+    });
   };
 
   const printForm = () => {
@@ -337,26 +342,31 @@ export default function OpticCreate() {
       toast.error("Hata", { description: "Yazdırma penceresi açılamadı." });
       return;
     }
-    void printDocument.appendPage(previewHtml).then(() => {
-      printDocument.print();
-      toast("Yazdırma Başlatıldı", { description: `"${form.name}" yazdırma için hazırlandı.` });
-    }).catch((error: unknown) => {
-      printDocument.close();
-      toast.error("Yazdırma hatası", {
-        description: error instanceof Error ? error.message : "Optik form hazırlanamadı.",
-      });
+    void runWithBusy("Yazdırma sayfası hazırlanıyor...", async () => {
+      try {
+        await printDocument.appendPage(previewHtml);
+        printDocument.print();
+        toast("Yazdırma Başlatıldı", { description: `"${form.name}" yazdırma için hazırlandı.` });
+      } catch (error: unknown) {
+        printDocument.close();
+        toast.error("Yazdırma hatası", {
+          description: error instanceof Error ? error.message : "Optik form hazırlanamadı.",
+        });
+      }
     });
   };
 
   const deleteForm = async (id: string, name: string) => {
     if (!window.confirm(`"${name}" formu silinecek. Emin misiniz?`)) return;
-    try {
-      await apiRequest("DELETE", `/api/optics/form-designs/${id}`);
-      toast("Form silindi", { description: `"${name}" silindi.` });
-      await loadForms();
-    } catch {
-      toast.error("Silme hatası", { description: "Form silinemedi." });
-    }
+    await runWithBusy("Form siliniyor...", async () => {
+      try {
+        await apiRequest("DELETE", `/api/optics/form-designs/${id}`);
+        toast("Form silindi", { description: `"${name}" silindi.` });
+        await loadForms();
+      } catch {
+        toast.error("Silme hatası", { description: "Form silinemedi." });
+      }
+    });
   };
 
   if (!form) {

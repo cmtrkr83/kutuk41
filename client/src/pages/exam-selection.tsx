@@ -15,6 +15,7 @@ import { Select, SelectItem } from "@/components/base/select/select";
 import { Chip } from "@/components/base/badges/chip";
 import { FileUpload } from "@/components/base/file-upload/file-upload";
 import { apiRequest } from "@/lib/queryClient";
+import { runWithBusy, startBusy } from "@/lib/busy";
 import { cx } from "@/utils/cx";
 import * as XLSX from "xlsx";
 
@@ -296,19 +297,21 @@ export default function ExamSelection() {
   };
 
   const rollbackTemporaryExam = async (examId: string, restoreExamId: string | null) => {
-    try {
-      await apiRequest("DELETE", `/api/exams/${examId}`);
-      await loadExams();
+    await runWithBusy("Geçici sınav temizleniyor...", async () => {
+      try {
+        await apiRequest("DELETE", `/api/exams/${examId}`);
+        await loadExams();
 
-      if (restoreExamId) {
-        await selectExam(restoreExamId);
+        if (restoreExamId) {
+          await selectExam(restoreExamId);
+        }
+
+        await refreshRegistryData();
+      } catch (error) {
+        console.error("Geçici sınav geri alma hatası:", error);
+        toast.error("Hata", { description: "Geçici sınav temizlenemedi." });
       }
-
-      await refreshRegistryData();
-    } catch (error) {
-      console.error("Geçici sınav geri alma hatası:", error);
-      toast.error("Hata", { description: "Geçici sınav temizlenemedi." });
-    }
+    });
   };
 
   const handleCreateExam = async () => {
@@ -317,46 +320,48 @@ export default function ExamSelection() {
       return;
     }
 
-    setLoading(true);
-    let newlyCreatedExamId: string | null = null;
-    const examToRestore = selectedExamId;
-    try {
-      setPreviousSelectedExamId(examToRestore);
+    await runWithBusy("Sınav oluşturuluyor...", async () => {
+      setLoading(true);
+      let newlyCreatedExamId: string | null = null;
+      const examToRestore = selectedExamId;
+      try {
+        setPreviousSelectedExamId(examToRestore);
 
-      const newExam = await createExam({
-        name: examData.name,
-        date: examData.date,
-        description: examData.description,
-        uploadMode: "free",
-      });
-      newlyCreatedExamId = newExam.id;
-      setCreatedExamId(newExam.id);
+        const newExam = await createExam({
+          name: examData.name,
+          date: examData.date,
+          description: examData.description,
+          uploadMode: "free",
+        });
+        newlyCreatedExamId = newExam.id;
+        setCreatedExamId(newExam.id);
 
-      await selectExam(newExam.id);
+        await selectExam(newExam.id);
 
-      toast.success("Başarılı", { description: `"${newExam.name}" sınavı oluşturuldu. Şimdi kütük dosyasını yükleyin.` });
+        toast.success("Başarılı", { description: `"${newExam.name}" sınavı oluşturuldu. Şimdi kütük dosyasını yükleyin.` });
 
-      setCurrentStep(2);
-    } catch (error) {
-      console.error("Sınav oluşturma hatası:", error);
-      if (newlyCreatedExamId) {
-        try {
-          await apiRequest("DELETE", `/api/exams/${newlyCreatedExamId}`);
-          await loadExams();
-          if (examToRestore) {
-            await selectExam(examToRestore);
-          } else {
-            await refreshRegistryData(null);
+        setCurrentStep(2);
+      } catch (error) {
+        console.error("Sınav oluşturma hatası:", error);
+        if (newlyCreatedExamId) {
+          try {
+            await apiRequest("DELETE", `/api/exams/${newlyCreatedExamId}`);
+            await loadExams();
+            if (examToRestore) {
+              await selectExam(examToRestore);
+            } else {
+              await refreshRegistryData(null);
+            }
+          } catch (deleteError) {
+            console.error("Oluşturulan sınav temizlenemedi:", deleteError);
           }
-        } catch (deleteError) {
-          console.error("Oluşturulan sınav temizlenemedi:", deleteError);
         }
+        
+        toast.error("Hata", { description: error instanceof Error ? error.message : "Sınav oluşturulamadı." });
+      } finally {
+        setLoading(false);
       }
-      
-      toast.error("Hata", { description: error instanceof Error ? error.message : "Sınav oluşturulamadı." });
-    } finally {
-      setLoading(false);
-    }
+    });
   };
 
   const handleFileChange = (source: File | React.ChangeEvent<HTMLInputElement>) => {
@@ -368,6 +373,7 @@ export default function ExamSelection() {
 
     setFile(selectedFile);
     setAnalyzing(true);
+    const finishBusy = startBusy("Excel dosyası okunuyor...");
 
     const reader = new FileReader();
 
@@ -398,11 +404,13 @@ export default function ExamSelection() {
         toast.error("Excel Okunamadı", { description: error instanceof Error ? error.message : "Dosya işlenemedi." });
         setFile(null);
       } finally {
+        finishBusy();
         setAnalyzing(false);
       }
     };
 
     reader.onerror = () => {
+      finishBusy();
       toast.error("Dosya Okuma Hatası", { description: "Excel dosyası okunamadı." });
       setAnalyzing(false);
       setFile(null);
@@ -579,59 +587,63 @@ export default function ExamSelection() {
       return;
     }
 
-    setAnalyzing(true);
-    let registryCommitted = false;
-    try {
-      await selectExam(createdExamId);
-      await apiRequest("POST", "/api/registry/replace", {
-        examId: createdExamId,
-        sourceRows: stats.sourceRows,
-        excludedRows: stats.excludedRows,
-        ...preparedRegistryData,
-        sourceFileName: file.name,
-      });
+    await runWithBusy("Kütük dosyası yükleniyor...", async () => {
+      setAnalyzing(true);
+      let registryCommitted = false;
+      try {
+        await selectExam(createdExamId);
+        await apiRequest("POST", "/api/registry/replace", {
+          examId: createdExamId,
+          sourceRows: stats.sourceRows,
+          excludedRows: stats.excludedRows,
+          ...preparedRegistryData,
+          sourceFileName: file.name,
+        });
 
-      registryCommitted = true;
-      setRegistryUploaded(true);
-      await loadImportHistory(createdExamId);
-      await refreshRegistryData();
-      await loadExams();
+        registryCommitted = true;
+        setRegistryUploaded(true);
+        await loadImportHistory(createdExamId);
+        await refreshRegistryData();
+        await loadExams();
 
-      toast.success("Başarılı", { description: "Kütük verileri seçili sınav için kaydedildi." });
+        toast.success("Başarılı", { description: "Kütük verileri seçili sınav için kaydedildi." });
 
-      setOpen(false);
-      resetWizard();
-      setLocation("/dashboard");
-    } catch (error) {
-      console.error("Kütük yükleme hatası:", error);
-      if (createdExamId && !registryCommitted) {
-        await rollbackTemporaryExam(createdExamId, previousSelectedExamId);
+        setOpen(false);
+        resetWizard();
+        setLocation("/dashboard");
+      } catch (error) {
+        console.error("Kütük yükleme hatası:", error);
+        if (createdExamId && !registryCommitted) {
+          await rollbackTemporaryExam(createdExamId, previousSelectedExamId);
+        }
+        toast.error(
+          registryCommitted ? "Kütük kaydedildi, ancak ekran yenilenemedi" : "Hata",
+          {
+            description: error instanceof Error
+              ? error.message
+              : registryCommitted
+                ? "Sayfayı yenileyip sınavı tekrar açın."
+                : "Kütük yüklenemedi.",
+          },
+        );
+      } finally {
+        setAnalyzing(false);
       }
-      toast.error(
-        registryCommitted ? "Kütük kaydedildi, ancak ekran yenilenemedi" : "Hata",
-        {
-          description: error instanceof Error
-            ? error.message
-            : registryCommitted
-              ? "Sayfayı yenileyip sınavı tekrar açın."
-              : "Kütük yüklenemedi.",
-        },
-      );
-    } finally {
-      setAnalyzing(false);
-    }
+    });
   };
 
   const handleSelectExam = async (examId: string) => {
-    setLoading(true);
-    try {
-      await selectExam(examId);
-      setLocation("/dashboard");
-    } catch (error) {
-      toast.error("Hata", { description: "Sınav seçilemedi." });
-    } finally {
-      setLoading(false);
-    }
+    await runWithBusy("Sınav açılıyor...", async () => {
+      setLoading(true);
+      try {
+        await selectExam(examId);
+        setLocation("/dashboard");
+      } catch (error) {
+        toast.error("Hata", { description: "Sınav seçilemedi." });
+      } finally {
+        setLoading(false);
+      }
+    });
   };
 
   const handleDeleteExam = async (examId: string, examName: string) => {
@@ -641,18 +653,20 @@ export default function ExamSelection() {
       return;
     }
 
-    setLoading(true);
-    try {
-      await apiRequest("DELETE", `/api/exams/${examId}`);
-      await loadExams();
-      await refreshRegistryData();
+    await runWithBusy("Sınav siliniyor...", async () => {
+      setLoading(true);
+      try {
+        await apiRequest("DELETE", `/api/exams/${examId}`);
+        await loadExams();
+        await refreshRegistryData();
 
-      toast.success("Başarılı", { description: `"${examName}" sınavı silindi.` });
-    } catch (error) {
-      toast.error("Hata", { description: error instanceof Error ? error.message : "Sınav silinemedi." });
-    } finally {
-      setLoading(false);
-    }
+        toast.success("Başarılı", { description: `"${examName}" sınavı silindi.` });
+      } catch (error) {
+        toast.error("Hata", { description: error instanceof Error ? error.message : "Sınav silinemedi." });
+      } finally {
+        setLoading(false);
+      }
+    });
   };
 
   const formatDate = (dateString: string) => {

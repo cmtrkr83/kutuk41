@@ -9,6 +9,7 @@ import { useRegistry } from "@/context/RegistryContext";
 import jsPDF from "jspdf";
 import html2canvas from "html2canvas";
 import { createReportContainer, REPORT_CANVAS_OPTIONS } from "@/lib/pdf/report-canvas";
+import { runWithBusy } from "@/lib/busy";
 import JSZip from "jszip";
 
 export default function RegistrySplit() {
@@ -34,31 +35,33 @@ export default function RegistrySplit() {
     }
 
     setBulkSaving(true);
-    try {
-      const zip = new JSZip();
-      let successCount = 0;
+    await runWithBusy("İlçe kütük raporları hazırlanıyor...", async () => {
+      try {
+        const zip = new JSZip();
+        let successCount = 0;
 
-      for (const district of districtList) {
-        const pdfBlob = await generateDistrictPdf(district.id, district.name);
-        zip.file(`${toSafeFileName(district.name)}-Kutuk.pdf`, pdfBlob);
-        successCount += 1;
+        for (const district of districtList) {
+          const pdfBlob = await generateDistrictPdf(district.id, district.name);
+          zip.file(`${toSafeFileName(district.name)}-Kutuk.pdf`, pdfBlob);
+          successCount += 1;
+        }
+
+        const zipBlob = await zip.generateAsync({ type: "blob", compression: "DEFLATE", compressionOptions: { level: 6 } });
+        const downloadUrl = URL.createObjectURL(zipBlob);
+        const anchor = document.createElement("a");
+        anchor.href = downloadUrl;
+        anchor.download = "ilce-kutuk-raporlari.zip";
+        anchor.click();
+        URL.revokeObjectURL(downloadUrl);
+
+        toast("ZIP indirildi", { description: `${successCount} ilçe raporu tek ZIP dosyasında hazırlandı.` });
+      } catch (error) {
+        console.error("Toplu ilçe raporu oluşturma hatası:", error);
+        toast.error("Hata", { description: "İlçe raporları ZIP dosyası oluşturulurken bir hata oluştu." });
+      } finally {
+        setBulkSaving(false);
       }
-
-      const zipBlob = await zip.generateAsync({ type: "blob", compression: "DEFLATE", compressionOptions: { level: 6 } });
-      const downloadUrl = URL.createObjectURL(zipBlob);
-      const anchor = document.createElement("a");
-      anchor.href = downloadUrl;
-      anchor.download = "ilce-kutuk-raporlari.zip";
-      anchor.click();
-      URL.revokeObjectURL(downloadUrl);
-
-      toast("ZIP indirildi", { description: `${successCount} ilçe raporu tek ZIP dosyasında hazırlandı.` });
-    } catch (error) {
-      console.error("Toplu ilçe raporu oluşturma hatası:", error);
-      toast.error("Hata", { description: "İlçe raporları ZIP dosyası oluşturulurken bir hata oluştu." });
-    } finally {
-      setBulkSaving(false);
-    }
+    });
   };
 
   const toSafeFileName = (value: string) =>
@@ -355,21 +358,23 @@ export default function RegistrySplit() {
   };
 
   const handleDownload = async (districtId: string, districtName: string) => {
-    try {
-      const pdfBlob = await generateDistrictPdf(districtId, districtName);
-      const downloadUrl = URL.createObjectURL(pdfBlob);
-      const anchor = document.createElement("a");
-      anchor.href = downloadUrl;
-      anchor.download = `${toSafeFileName(districtName)}-Kutuk.pdf`;
-      anchor.click();
-      URL.revokeObjectURL(downloadUrl);
-      toast("PDF indirildi", { description: `${districtName} ilçesi kütüğü başarıyla indirildi.` });
-      return true;
-    } catch (error) {
-      console.error("İlçe PDF oluşturma hatası:", error);
-      toast.error("Hata", { description: error instanceof Error ? error.message : "PDF oluşturulurken bir hata oluştu." });
-      return false;
-    }
+    return runWithBusy(`${districtName} kütük raporu hazırlanıyor...`, async () => {
+      try {
+        const pdfBlob = await generateDistrictPdf(districtId, districtName);
+        const downloadUrl = URL.createObjectURL(pdfBlob);
+        const anchor = document.createElement("a");
+        anchor.href = downloadUrl;
+        anchor.download = `${toSafeFileName(districtName)}-Kutuk.pdf`;
+        anchor.click();
+        URL.revokeObjectURL(downloadUrl);
+        toast("PDF indirildi", { description: `${districtName} ilçesi kütüğü başarıyla indirildi.` });
+        return true;
+      } catch (error) {
+        console.error("İlçe PDF oluşturma hatası:", error);
+        toast.error("Hata", { description: error instanceof Error ? error.message : "PDF oluşturulurken bir hata oluştu." });
+        return false;
+      }
+    });
   };
 
   const districtList = isLoaded 

@@ -12,6 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ProgressBar } from "@/components/base/progress/progress";
 import { Divider } from "@/components/base/divider/divider";
 import { toast } from "@/components/base/toast/toast";
+import { runWithBusy } from "@/lib/busy";
 import { useRegistry } from "@/context/RegistryContext";
 import {
   DEFAULT_BOOKLET,
@@ -221,6 +222,7 @@ export default function Evaluation() {
       toast.error("Sınav seçilmedi", { description: "Önce başlangıçtan bir sınav seçin." });
       return;
     }
+    await runWithBusy("Kayıtlı taramalar yükleniyor...", async () => {
     setLoadingSaved(true);
     try {
       const res = await fetch(`/api/optics/scans?examId=${encodeURIComponent(selectedExamId)}`, {
@@ -330,6 +332,7 @@ export default function Evaluation() {
     } finally {
       setLoadingSaved(false);
     }
+    });
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -351,6 +354,7 @@ export default function Evaluation() {
 
   const handleParseCsv = useCallback(async () => {
     if (!csvFile) return;
+    await runWithBusy("CSV dosyası ayrıştırılıyor...", async () => {
     setParsing(true);
     setParsingProgress({ current: 0, total: 0, phase: "okunuyor" });
 
@@ -440,6 +444,7 @@ export default function Evaluation() {
       toast.error("CSV ayrıştırma hatası", { description: String(err) });
     }
     setParsing(false);
+    });
   }, [csvFile, toast]);
 
   const extractKitapcikTurleri = useCallback(

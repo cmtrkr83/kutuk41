@@ -11,6 +11,7 @@ import JSZip from "jszip";
 import { createReportContainer, REPORT_CANVAS_OPTIONS } from "@/lib/pdf/report-canvas";
 import { useRegistry } from "@/context/RegistryContext";
 import { toast } from "@/components/base/toast/toast";
+import { runWithBusy } from "@/lib/busy";
 
 const sanitizeFileName = (text: string): string =>
   text
@@ -146,32 +147,34 @@ export default function Reports() {
       return;
     }
 
-    // Tablo verileri
-    const tableData = districts.map((district) => {
-      return [
-        district.name,
+    await runWithBusy("İlçe teslim tutanağı hazırlanıyor...", async () => {
+      // Tablo verileri
+      const tableData = districts.map((district) => {
+        return [
+          district.name,
+          "",
+          "",
+          "",
+          ""
+        ];
+      });
+      const html = buildReportHtml(
+        "İlçe / Okul Adı",
+        tableData,
+        false,
+        1,
+        1,
+        selectedExam?.name,
+        selectedExam ? formatDate(selectedExam.date) : undefined,
         "",
-        "",
-        "",
-        ""
-      ];
+      );
+      // PDF'i kaydet
+      const today = new Date().toLocaleDateString("tr-TR", { day: "2-digit", month: "2-digit", year: "numeric" });
+      const saved = await saveHtmlAsPdf(html, `Ilce_Teslim_Tutanagi_${today.replace(/\./g, "-")}.pdf`);
+      if (!saved) return;
+      setGenerated(true);
+      toast.success("Başarılı", { description: "İlçe teslim tutanağı PDF olarak kaydedildi." });
     });
-    const html = buildReportHtml(
-      "İlçe / Okul Adı",
-      tableData,
-      false,
-      1,
-      1,
-      selectedExam?.name,
-      selectedExam ? formatDate(selectedExam.date) : undefined,
-      "",
-    );
-    // PDF'i kaydet
-    const today = new Date().toLocaleDateString("tr-TR", { day: "2-digit", month: "2-digit", year: "numeric" });
-    const saved = await saveHtmlAsPdf(html, `Ilce_Teslim_Tutanagi_${today.replace(/\./g, "-")}.pdf`);
-    if (!saved) return;
-    setGenerated(true);
-    toast.success("Başarılı", { description: "İlçe teslim tutanağı PDF olarak kaydedildi." });
   };
 
   // Okul tutanağı oluştur
@@ -206,62 +209,70 @@ export default function Reports() {
       return;
     }
 
-    const today = new Date().toLocaleDateString("tr-TR", { day: "2-digit", month: "2-digit", year: "numeric" });
-    const dateSuffix = today.replace(/\./g, "-");
+    const busyMessage = isBlankTemplate
+      ? "Boş şablon hazırlanıyor..."
+      : selectedDistrictForSchool === "all"
+        ? "İlçe okul tutanakları hazırlanıyor..."
+        : "Okul teslim tutanağı hazırlanıyor...";
 
-    if (isBlankTemplate) {
-      const htmlPages = buildSchoolTutanakPages([], "", true);
-      const saved = await saveHtmlPagesAsPdf(htmlPages, `Okul_Teslim_Tutanagi_Bos_Sablon_${dateSuffix}.pdf`);
-      if (!saved) return;
-      setGenerated(true);
-      toast.success("Başarılı", { description: "Okul teslim tutanağı PDF olarak kaydedildi." });
-      return;
-    }
+    await runWithBusy(busyMessage, async () => {
+      const today = new Date().toLocaleDateString("tr-TR", { day: "2-digit", month: "2-digit", year: "numeric" });
+      const dateSuffix = today.replace(/\./g, "-");
 
-    if (selectedDistrictForSchool === "all") {
-      const districtsWithSchools = districts
-        .map((district) => ({
-          district,
-          districtSchools: schools.filter((school) => school.districtId === district.id),
-        }))
-        .filter((item) => item.districtSchools.length > 0);
-
-      if (districtsWithSchools.length === 0) {
-        toast.error("Veri yok", { description: "Okul bulunan ilçe bulunamadı." });
+      if (isBlankTemplate) {
+        const htmlPages = buildSchoolTutanakPages([], "", true);
+        const saved = await saveHtmlPagesAsPdf(htmlPages, `Okul_Teslim_Tutanagi_Bos_Sablon_${dateSuffix}.pdf`);
+        if (!saved) return;
+        setGenerated(true);
+        toast.success("Başarılı", { description: "Okul teslim tutanağı PDF olarak kaydedildi." });
         return;
       }
 
-      try {
-        const zip = new JSZip();
+      if (selectedDistrictForSchool === "all") {
+        const districtsWithSchools = districts
+          .map((district) => ({
+            district,
+            districtSchools: schools.filter((school) => school.districtId === district.id),
+          }))
+          .filter((item) => item.districtSchools.length > 0);
 
-        for (const { district, districtSchools } of districtsWithSchools) {
-          const htmlPages = buildSchoolTutanakPages(districtSchools, district.name);
-          const pdfBlob = await createHtmlPagesPdfBlob(htmlPages);
-          if (!pdfBlob) return;
-
-          const districtFileName = sanitizeFileName(district.name).replace(/\s+/g, "_");
-          zip.file(`Okul_Teslim_Tutanagi_${districtFileName}_${dateSuffix}.pdf`, pdfBlob);
+        if (districtsWithSchools.length === 0) {
+          toast.error("Veri yok", { description: "Okul bulunan ilçe bulunamadı." });
+          return;
         }
 
-        const zipBlob = await zip.generateAsync({ type: "blob", compression: "DEFLATE", compressionOptions: { level: 6 } });
-        downloadBlob(zipBlob, `Okul_Teslim_Tutanaklari_Tum_Ilceler_${dateSuffix}.zip`);
-        setGenerated(true);
-        toast.success("Başarılı", { description: `${districtsWithSchools.length} ilçe için okul teslim tutanakları ZIP olarak kaydedildi.` });
-      } catch (error) {
-        console.error("Okul tutanakları ZIP oluşturma hatası:", error);
-        toast.error("Hata", { description: "Okul teslim tutanakları ZIP olarak oluşturulamadı." });
-      }
-      return;
-    }
+        try {
+          const zip = new JSZip();
 
-    const selectedDistrict = districts.find((d) => d.id === selectedDistrictForSchool);
-    const filteredSchools = schools.filter((school) => school.districtId === selectedDistrictForSchool);
-    const htmlPages = buildSchoolTutanakPages(filteredSchools, selectedDistrict?.name ?? "");
-    const districtName = sanitizeFileName(selectedDistrict?.name || "Ilce").replace(/\s+/g, "_");
-    const saved = await saveHtmlPagesAsPdf(htmlPages, `Okul_Teslim_Tutanagi_${districtName}_${dateSuffix}.pdf`);
-    if (!saved) return;
-    setGenerated(true);
-    toast.success("Başarılı", { description: "Okul teslim tutanağı PDF olarak kaydedildi." });
+          for (const { district, districtSchools } of districtsWithSchools) {
+            const htmlPages = buildSchoolTutanakPages(districtSchools, district.name);
+            const pdfBlob = await createHtmlPagesPdfBlob(htmlPages);
+            if (!pdfBlob) return;
+
+            const districtFileName = sanitizeFileName(district.name).replace(/\s+/g, "_");
+            zip.file(`Okul_Teslim_Tutanagi_${districtFileName}_${dateSuffix}.pdf`, pdfBlob);
+          }
+
+          const zipBlob = await zip.generateAsync({ type: "blob", compression: "DEFLATE", compressionOptions: { level: 6 } });
+          downloadBlob(zipBlob, `Okul_Teslim_Tutanaklari_Tum_Ilceler_${dateSuffix}.zip`);
+          setGenerated(true);
+          toast.success("Başarılı", { description: `${districtsWithSchools.length} ilçe için okul teslim tutanakları ZIP olarak kaydedildi.` });
+        } catch (error) {
+          console.error("Okul tutanakları ZIP oluşturma hatası:", error);
+          toast.error("Hata", { description: "Okul teslim tutanakları ZIP olarak oluşturulamadı." });
+        }
+        return;
+      }
+
+      const selectedDistrict = districts.find((d) => d.id === selectedDistrictForSchool);
+      const filteredSchools = schools.filter((school) => school.districtId === selectedDistrictForSchool);
+      const htmlPages = buildSchoolTutanakPages(filteredSchools, selectedDistrict?.name ?? "");
+      const districtName = sanitizeFileName(selectedDistrict?.name || "Ilce").replace(/\s+/g, "_");
+      const saved = await saveHtmlPagesAsPdf(htmlPages, `Okul_Teslim_Tutanagi_${districtName}_${dateSuffix}.pdf`);
+      if (!saved) return;
+      setGenerated(true);
+      toast.success("Başarılı", { description: "Okul teslim tutanağı PDF olarak kaydedildi." });
+    });
   };
 
   return (

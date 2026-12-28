@@ -8,6 +8,7 @@ import { Label } from "@/components/base/input/label";
 import { Select, SelectItem } from "@/components/base/select/select";
 import { toast } from "@/components/base/toast/toast";
 import { apiRequest } from "@/lib/queryClient";
+import { runWithBusy } from "@/lib/busy";
 import {
   buildOpticFormHtml,
   fetchFormDesigns,
@@ -175,23 +176,25 @@ export default function OpticCoding() {
       return;
     }
 
-    setSavingProfile(true);
-    try {
-      await apiRequest("PUT", "/api/optics/coding-profiles", {
-        examId: selectedExamId,
-        formDesignId: selectedDesign.id,
-        formVersion: selectedDesign.version ?? 1,
-        manifestHash: selectedDesign.manifestHash ?? "",
-        elements,
-      });
-      toast.success("Kodlama profili kaydedildi");
-    } catch (error) {
-      toast.error("Kodlama profili kaydedilemedi", {
-        description: error instanceof Error ? error.message : "Sunucu hatası",
-      });
-    } finally {
-      setSavingProfile(false);
-    }
+    await runWithBusy("Kodlama profili kaydediliyor...", async () => {
+      setSavingProfile(true);
+      try {
+        await apiRequest("PUT", "/api/optics/coding-profiles", {
+          examId: selectedExamId,
+          formDesignId: selectedDesign.id,
+          formVersion: selectedDesign.version ?? 1,
+          manifestHash: selectedDesign.manifestHash ?? "",
+          elements,
+        });
+        toast.success("Kodlama profili kaydedildi");
+      } catch (error) {
+        toast.error("Kodlama profili kaydedilemedi", {
+          description: error instanceof Error ? error.message : "Sunucu hatası",
+        });
+      } finally {
+        setSavingProfile(false);
+      }
+    });
   };
 
   useEffect(() => {
@@ -523,28 +526,30 @@ export default function OpticCoding() {
       return;
     }
 
-    try {
-      setExporting({ done: 0, total: batchStudents.length });
-      for (let index = 0; index < batchStudents.length; index++) {
-        await printDocument.appendPage(await buildStudentPage(batchStudents[index]));
-        reportProgress(index + 1, batchStudents.length);
-        if ((index + 1) % 10 === 0) {
-          await new Promise((resolve) => setTimeout(resolve, 0));
+    await runWithBusy("Optik formlar hazırlanıyor...", async () => {
+      try {
+        setExporting({ done: 0, total: batchStudents.length });
+        for (let index = 0; index < batchStudents.length; index++) {
+          await printDocument.appendPage(await buildStudentPage(batchStudents[index]));
+          reportProgress(index + 1, batchStudents.length);
+          if ((index + 1) % 10 === 0) {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          }
         }
+        printDocument.print();
+        setNextPrintIndex(end >= filteredStudents.length ? 0 : end);
+        toast("Yazdırma başlatıldı", {
+          description: `${start + 1}–${end} / ${filteredStudents.length} öğrenci yazdırma için hazırlandı.`,
+        });
+      } catch (error) {
+        printDocument.close();
+        toast.error("Yazdırma hatası", {
+          description: error instanceof Error ? error.message : "Sayfalar hazırlanamadı.",
+        });
+      } finally {
+        setExporting(null);
       }
-      printDocument.print();
-      setNextPrintIndex(end >= filteredStudents.length ? 0 : end);
-      toast("Yazdırma başlatıldı", {
-        description: `${start + 1}–${end} / ${filteredStudents.length} öğrenci yazdırma için hazırlandı.`,
-      });
-    } catch (error) {
-      printDocument.close();
-      toast.error("Yazdırma hatası", {
-        description: error instanceof Error ? error.message : "Sayfalar hazırlanamadı.",
-      });
-    } finally {
-      setExporting(null);
-    }
+    });
   };
 
   const printAll = () => preparePrintBatch();

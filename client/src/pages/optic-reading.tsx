@@ -18,6 +18,7 @@ import { useRegistry } from "@/context/RegistryContext";
 import { pdfToJpegFiles } from "@/lib/optic/pdf-renderer";
 import { downloadCsv } from "@/lib/optic/csv-export";
 import { apiRequest } from "@/lib/queryClient";
+import { runWithBusy } from "@/lib/busy";
 import {
   buildOpticFormManifest,
   fetchFormDesigns,
@@ -388,25 +389,27 @@ export default function OpticReading() {
       return;
     }
 
-    setIsSavingAnswerKey(true);
-    try {
-      await apiRequest("PUT", "/api/optics/answer-keys", {
-        examId: selectedExamId,
-        formDesignId: design.id,
-        formVersion: design.version ?? 1,
-        answers: answerKeyData,
-        correctPoints,
-        incorrectPoints,
-        blankPoints,
-      });
-      toast.success("Cevap anahtarı kaydedildi");
-    } catch (error) {
-      toast.error("Cevap anahtarı kaydedilemedi", {
-        description: error instanceof Error ? error.message : "Sunucu hatası",
-      });
-    } finally {
-      setIsSavingAnswerKey(false);
-    }
+    await runWithBusy("Cevap anahtarı kaydediliyor...", async () => {
+      setIsSavingAnswerKey(true);
+      try {
+        await apiRequest("PUT", "/api/optics/answer-keys", {
+          examId: selectedExamId,
+          formDesignId: design.id,
+          formVersion: design.version ?? 1,
+          answers: answerKeyData,
+          correctPoints,
+          incorrectPoints,
+          blankPoints,
+        });
+        toast.success("Cevap anahtarı kaydedildi");
+      } catch (error) {
+        toast.error("Cevap anahtarı kaydedilemedi", {
+          description: error instanceof Error ? error.message : "Sunucu hatası",
+        });
+      } finally {
+        setIsSavingAnswerKey(false);
+      }
+    });
   };
 
   const addBooklet = () => {
@@ -484,6 +487,7 @@ export default function OpticReading() {
       return;
     }
 
+    await runWithBusy("Optik formlar okunuyor...", async () => {
     setIsReading(true);
     setResults([]);
     setSelected(null);
@@ -580,37 +584,40 @@ export default function OpticReading() {
       setIsReading(false);
       setProgress({ phase: "convert", done: 0, total: 0, detail: "" });
     }
+    });
   }, [design, files, uploadFile, toast]);
 
   const loadOverlay = useCallback(
     async (index: number) => {
       const file = files[index];
       if (!file || !design) return;
-      setOverlayLoading(true);
-      setSelectedOverlay(null);
-      try {
-        const filePath = await uploadFile(file);
-        const res = await fetch("/api/optics/read", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            manifest: buildOpticFormManifest(design),
-            files: [filePath],
-            includeOverlay: true,
-          }),
-        });
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.message || "Overlay alınamadı");
+      await runWithBusy("Görsel overlay'i hazırlanıyor...", async () => {
+        setOverlayLoading(true);
+        setSelectedOverlay(null);
+        try {
+          const filePath = await uploadFile(file);
+          const res = await fetch("/api/optics/read", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              manifest: buildOpticFormManifest(design),
+              files: [filePath],
+              includeOverlay: true,
+            }),
+          });
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.message || "Overlay alınamadı");
+          }
+          const data = (await res.json()) as ReadResult[];
+          setSelectedOverlay(data[0]?.overlay_base64 ?? null);
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : "Overlay alınamadı";
+          toast.error("Overlay hatası", { description: msg });
+        } finally {
+          setOverlayLoading(false);
         }
-        const data = (await res.json()) as ReadResult[];
-        setSelectedOverlay(data[0]?.overlay_base64 ?? null);
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : "Overlay alınamadı";
-        toast.error("Overlay hatası", { description: msg });
-      } finally {
-        setOverlayLoading(false);
-      }
+      });
     },
     [design, files, uploadFile, toast],
   );
@@ -642,6 +649,7 @@ export default function OpticReading() {
       toast.error("Sınav seçilmedi", { description: "Optik sonuçları kaydetmeden önce bir sınav seçin." });
       return;
     }
+    await runWithBusy("Optik sonuçları kaydediliyor...", async () => {
     setIsSaving(true);
     let savedOnServer = false;
     try {
@@ -706,6 +714,7 @@ export default function OpticReading() {
     } finally {
       setIsSaving(false);
     }
+    });
   };
 
   const handleCsv = () => {

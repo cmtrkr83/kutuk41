@@ -9,6 +9,7 @@ import html2canvas from "html2canvas";
 import { createReportContainer, REPORT_CANVAS_OPTIONS } from "@/lib/pdf/report-canvas";
 import { useRegistry, type Student } from "@/context/RegistryContext";
 import { toast } from "@/components/base/toast/toast";
+import { runWithBusy } from "@/lib/busy";
 
 export default function RoomLists() {
   const { districts, schools, students, isLoaded } = useRegistry();
@@ -111,6 +112,7 @@ export default function RoomLists() {
   const currentPreview = previewPages[previewIndex] || null;
 
   const handleCreatePdf = async () => {
+    await runWithBusy("Salon listesi PDF'i hazırlanıyor...", async () => {
     try {
       // Determine visible schools (same logic as rendering)
       const visibleSchools = selectedSchool === "all" ? filteredSchools : schools.filter(s => s.id === selectedSchool);
@@ -236,6 +238,7 @@ export default function RoomLists() {
     } catch (error) {
       toast.error("Hata", { description: "PDF oluşturulurken hata oluştu." });
     }
+    });
   };
 
   return (
